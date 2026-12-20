@@ -24,8 +24,7 @@ final class RitualModel: ObservableObject {
     @Published var selectedIDs: Set<String> = []
     @Published var showLibrary = false
     @Published var loadingPhotos = false
-    @Published var burnStarted: Date?
-    @Published var burnDuration: TimeInterval = 0
+    @Published var burn: FireEnvelope?
     @Published var burningPapers: [Paper] = []
     @Published var burningPhotos: [OfferingPhoto] = []
     var paperCount: Int { papers.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count }
@@ -115,9 +114,7 @@ final class RitualModel: ObservableObject {
             }
         }
         let now = contactDate ?? Date()
-        let remaining = burnStarted.map { max(0, burnDuration - now.timeIntervalSince($0)) } ?? 0
-        burnDuration = remaining + FireEnvelope.duration(papers: batchPapers.count, photos: batchPhotos.count)
-        burnStarted = now
+        burn = FireEnvelope.adding(batchPapers.count + batchPhotos.count, at: now, to: burn)
         burningPapers = batchPapers
         burningPhotos = batchPhotos
         phase = .burning

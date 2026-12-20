@@ -1,9 +1,14 @@
 # Otakiage — Blender素材のMetalアニメーション
 
-対象: `/Users/keishin/Desktop/swift app/Otakiage/Otakiage.xcodeproj`
-素材: `/Users/keishin/Desktop/fire.blend1`（元ファイルは変更しない）
+素材: `/Users/honoka/Downloads/Otakiage/fire.blend`
 
-## 構成
+## 現在の描画
+
+元シーンのMantaflowを解像度128で再ベイクし、タイムライン1〜250を24fpsで反復再生する。BakedFire.binは各フレームのflame、density、temperatureを8ビットに量子化した圧縮ボリューム。BakedFire.jsonには各フレームの寸法、圧縮範囲、Blenderの評価済みドメインから取得したワールド境界が入る。
+
+tools/export_blender_fire.py は薪の各メッシュにワールド変換を適用し、炎と共通の (x,z,-y) 変換で出力する。Metalは薪の深度までボリュームの発光と吸収を積分する。カメラ・照明・ノイズ・トーンマッピングはアプリ用で、燃焼操作は薪の照明に反映する。
+
+## 旧方式と素材の由来
 
 Blenderの薪モデルと流体シミュレーションを48枚の透過PNGに焼き込み、8列×6行のFireAtlas.pngとしてアプリに同梱する。MetalKitのMTKViewとFireShaders.metalでフレーム補間とループ境界のクロスフェードを描画する。Blenderの3D流体ソルバーをiPhoneで実行する構成ではない。
 
@@ -24,7 +29,7 @@ Blenderの薪モデルと流体シミュレーションを48枚の透過PNGに�
 `tools/make_atlas.swift`をコンパイルして、入力フレームフォルダと出力PNGパスを引数に実行する。
 
 
-## 検証結果
+## 旧方式の検証結果
 
 - 元のデスクトップXcodeプロジェクトをiOS Simulator向けarm64でビルド成功（Xcode 27.2、署名なし）。
 - Metalの実GPU描画で通常時・燃焼時・ループ境界を確認。

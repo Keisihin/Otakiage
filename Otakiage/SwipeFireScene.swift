@@ -21,8 +21,7 @@ struct SwipeFireScene: View {
     @State private var inFlight: FireCard?
     @State private var selection: Set<String> = []
     @State private var flyingBatch: [FireCard] = []
-    @State private var contactDate: Date?
-    @State private var contactDuration = 0.0
+    @State private var contactBurn: FireEnvelope?
     @State private var consumed = false
     @State private var inspecting = false
     let cream = Color(red: 0.91, green: 0.86, blue: 0.76)
@@ -47,10 +46,10 @@ struct SwipeFireScene: View {
             let flame = CGRect(x: fireCenter.x - 55, y: fireCenter.y - 35, width: 110, height: 95)
             ZStack {
                 Color(red: 0.055, green: 0.065, blue: 0.062).ignoresSafeArea()
-                FireView(burnStarted: contactDate ?? model.burnStarted,
-                         duration: contactDate == nil ? model.burnDuration : contactDuration,
+                FireView(burn: contactBurn ?? model.burn,
                          paused: scenePhase != .active)
-                    .frame(width: 260, height: 210).position(fireCenter)
+                    .frame(width: 260, height: FireFraming.height)
+                    .position(x: fireCenter.x, y: fireCenter.y - FireFraming.headroom / 2)
                 if let card = current {
                     ZStack {
                         ForEach(Array(displayBatch(card).reversed().enumerated()), id: \.element.id) { offset, item in
@@ -93,8 +92,8 @@ struct SwipeFireScene: View {
                             Image(systemName: sound.isEnabled ? "speaker.wave.2" : "speaker.slash").frame(width: 44, height: 44)
                         }.accessibilityLabel(sound.isEnabled ? "音を止める" : "音を鳴らす")
                         Button { model.restart(); dismiss() } label: {
-                            Image(systemName: "plus").frame(width: 44, height: 44)
-                        }.accessibilityLabel("紙・写真を追加").disabled(inFlight != nil)
+                            Image(systemName: "arrow.left").frame(width: 44, height: 44)
+                        }.accessibilityLabel("ホームに戻る").disabled(inFlight != nil)
                     }.padding(.horizontal, 24)
                     if model.phase == .deleting { ProgressView().padding().accessibilityLabel("写真を削除中") }
                     Spacer()
@@ -180,27 +179,25 @@ struct SwipeFireScene: View {
         let paperIDs = Set(batch.compactMap(\.paperID))
         let photoIDs = Set(batch.compactMap(\.photoID))
         let now = Date()
-        let remaining = model.burnStarted.map { max(0, model.burnDuration - now.timeIntervalSince($0)) } ?? 0
-        contactDuration = remaining + FireEnvelope.duration(papers: paperIDs.count, photos: photoIDs.count)
-        contactDate = now // Immediate contact feedback, independent of PhotoKit confirmation latency.
+        contactBurn = FireEnvelope.adding(batch.count, at: now, to: model.burn)
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         Task {
             let success = await model.release(paperIDs: paperIDs,
                                               photoIDs: photoIDs,
                                               contactDate: now)
             if success {
-                withAnimation(.easeIn(duration: reduceMotion ? 0.15 : 0.65)) { consumed = true }
-                try? await Task.sleep(nanoseconds: 700_000_000)
+                withAnimation(.easeIn(duration: reduceMotion ? 0.1 : 0.22)) { consumed = true }
+                try? await Task.sleep(nanoseconds: 240_000_000)
                 selection.subtract(batch.map(\.id))
                 flyingBatch = []
                 index = min(index, max(0, cards.count - 1))
                 translation = .zero
                 consumed = false
                 inFlight = nil
-                contactDate = nil
+                contactBurn = nil
             } else {
                 flyingBatch = []
-                contactDate = nil
+                contactBurn = nil
                 inFlight = nil
                 withAnimation(.spring(response: 0.35)) { translation = .zero }
             }

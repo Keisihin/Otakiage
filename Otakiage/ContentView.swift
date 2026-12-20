@@ -2,12 +2,51 @@ import SwiftUI
 import Photos
 import UIKit
 
+private struct PaperEditorSelection: Identifiable {
+    let id: UUID
+}
+
+private struct PaperWritingView: View {
+    @State private var draft: String
+    @FocusState private var focused: Bool
+    let finish: (String) -> Void
+
+    init(text: String, finish: @escaping (String) -> Void) {
+        _draft = State(initialValue: text)
+        self.finish = finish
+    }
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $draft)
+                .font(.system(size: 18, design: .serif))
+                .foregroundStyle(.black.opacity(0.8))
+                .scrollContentBackground(.hidden)
+                .padding(18)
+                .background(Color(red: 0.89, green: 0.86, blue: 0.78))
+                .focused($focused)
+                .accessibilityLabel("手放したい言葉")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("入力を終える") { finish(draft) }
+                    }
+                }
+                .onAppear { focused = true }
+        }
+        .interactiveDismissDisabled()
+    }
+}
+
 struct ContentView: View {
     @StateObject private var model = RitualModel()
     @EnvironmentObject private var sound: FireSound
     @State private var showHearth = false
+    @State private var editing = false
+    @State private var draggingPaper: UUID?
+    @State private var dragOffset: CGSize = .zero
+    @State private var burningPaper: UUID?
     @State private var burned = false
-    @FocusState private var writing: UUID?
+    @State private var editingPaper: PaperEditorSelection?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let cream = Color(red: 0.91, green: 0.86, blue: 0.76)
@@ -18,39 +57,122 @@ struct ContentView: View {
         ZStack {
             background.ignoresSafeArea()
             RadialGradient(colors: [amber.opacity(0.16), .clear], center: .bottom, startRadius: 10, endRadius: 470).ignoresSafeArea()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 24) {
-                        header
-                        Group {
-                            if model.phase == .burning { burningStack }
-                            else if model.phase == .resting { Color.clear.frame(height: 120) }
-                            else { editor }
-                            FireView(burnStarted: model.burnStarted, duration: model.burnDuration, paused: writing != nil || showHearth || scenePhase != .active)
-                                .frame(height: 210).id("fire").accessibilityHidden(true)
-                            if model.phase == .deleting { ProgressView("写真の削除を確認しています…").tint(cream) }
-
-                        }
-                    }.padding(.horizontal, 24).padding(.bottom, 20).frame(maxWidth: 560).frame(maxWidth: .infinity)
-                }.scrollDismissesKeyboard(.interactively)
-                    .onChange(of: model.phase) { _, phase in
-                        if phase == .burning {
-                            proxy.scrollTo("fire", anchor: .bottom)
-                            withAnimation(.easeIn(duration: reduceMotion ? 0.6 : 3.8)) { burned = true }
-                        } else if phase == .composing { burned = false }
-                    }
+            if editing {
+                composer
+            } else {
+                home
             }
         }
         .foregroundStyle(cream).preferredColorScheme(.dark)
         .onChange(of: sound.errorMessage) { _, message in
             if let message { model.message = message }
         }
-        .safeAreaInset(edge: .bottom) { bottomBar }
         .sheet(isPresented: $model.showLibrary) { library }
-        .fullScreenCover(isPresented: $showHearth) { SwipeFireScene(model: model) }
-        .alert("お知らせ", isPresented: Binding(get: { model.message != nil && !showHearth }, set: { if !$0 { model.message = nil } })) {
+        .alert("お知らせ", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("閉じる") { model.message = nil }
         } message: { Text(model.message ?? "") }
+    }
+
+    private var home: some View {
+        GeometryReader { geometry in
+            let fireHeight = min(geometry.size.height * 0.57, 480.0)
+            VStack(spacing: 0) {
+                header.padding(.horizontal, 24)
+                FireView(burn: model.burn, paused: scenePhase != .active)
+                    .frame(height: fireHeight)
+                    .frame(maxWidth: .infinity)
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ForEach(model.papers.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { paper in
+                            paperTile(paper)
+                        }
+                        ForEach(model.offerings) { photo in
+                            photoTile(photo)
+                        }
+                        Button {
+                            if model.phase == .resting { model.restart() }
+                            if !model.papers.contains(where: { $0.text.isEmpty }) {
+                                model.papers.append(Paper())
+                            }
+                            editing = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 26, weight: .light))
+                                .frame(maxWidth: .infinity, minHeight: 80)
+                                .background(Color.gray.opacity(0.45))
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                        }
+                        .accessibilityLabel("紙を追加")
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
+                }
+            }
+        }
+    }
+
+    private func paperTile(_ paper: Paper) -> some View {
+        Text(paper.text)
+            .lineLimit(3)
+            .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+            .padding(18)
+            .foregroundStyle(.black.opacity(0.8))
+            .background(Color.gray.opacity(0.75))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .offset(draggingPaper == paper.id ? dragOffset : .zero)
+            .gesture(DragGesture().onChanged { value in
+                draggingPaper = paper.id
+                dragOffset = value.translation
+            }.onEnded { value in
+                if value.translation.height < -100 {
+                    Task { await model.release(paperIDs: [paper.id], photoIDs: []) }
+                }
+                draggingPaper = nil
+                dragOffset = .zero
+            })
+            .onTapGesture {
+                editingPaper = PaperEditorSelection(id: paper.id)
+                editing = true
+            }
+            .accessibilityAction(named: "火に入れる") {
+                Task { await model.release(paperIDs: [paper.id], photoIDs: []) }
+            }
+    }
+
+    private func photoTile(_ photo: OfferingPhoto) -> some View {
+        Image(uiImage: photo.image)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: .infinity, minHeight: 80, maxHeight: 110)
+            .background(Color.gray.opacity(0.75))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .gesture(DragGesture().onEnded { value in
+                if value.translation.height < -100 {
+                    Task { await model.release(paperIDs: [], photoIDs: [photo.id]) }
+                }
+            })
+            .accessibilityAction(named: "火に入れる") {
+                Task { await model.release(paperIDs: [], photoIDs: [photo.id]) }
+            }
+    }
+
+    private var composer: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Button { editingPaper = nil; editing = false } label: {
+                    Image(systemName: "arrow.left").frame(width: 44, height: 44)
+                }.accessibilityLabel("ホームに戻る")
+                Spacer()
+                Text("紙と写真").font(.headline)
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .padding(.horizontal, 18)
+            ScrollView {
+                editor.padding(.horizontal, 24).padding(.bottom, 24)
+            }
+        }
     }
 
     private var header: some View {
@@ -73,29 +195,18 @@ struct ContentView: View {
                         Spacer()
                         if model.papers.count > 1 {
                             Button {
-                                if writing == paper.id { writing = nil }
                                 model.papers.removeAll { $0.id == paper.id }
                             } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
                                 .accessibilityLabel("この紙を外す")
                         }
                     }.foregroundStyle(.black.opacity(0.5))
-                    ZStack(alignment: .topLeading) {
-                        if paper.text.isEmpty {
-                            Text("書く…")
-                                .foregroundStyle(.black.opacity(0.35))
-                                .padding(.horizontal, 5).padding(.top, 8)
-                                .allowsHitTesting(false)
-                        }
-                        // A multiline editor: Return inserts a newline, never submits the paper.
-                        TextEditor(text: $paper.text)
-                            .scrollContentBackground(.hidden)
-                            .foregroundStyle(.black.opacity(0.8)).tint(.brown)
-                            .focused($writing, equals: paper.id)
-                            .accessibilityLabel("手放したい言葉")
-                            .id(paper.id)
-                    }
+                    TextEditor(text: $paper.text)
+                    .scrollContentBackground(.hidden)
+                    .foregroundStyle(.black.opacity(0.8))
+                    .tint(.brown)
                     .font(.system(size: 17, design: .serif))
                     .frame(height: 160)
+                    .accessibilityLabel("手放したい言葉")
 
                 }.padding(18).background(Color(red: 0.89, green: 0.86, blue: 0.78))
                     .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -115,7 +226,7 @@ struct ContentView: View {
                 Button { model.papers.append(Paper()) } label: {
                     Label("紙を追加", systemImage: "doc.badge.plus").frame(maxWidth: .infinity, minHeight: 48)
                 }
-                Button { writing = nil; Task { await model.openLibrary() } } label: {
+                Button { Task { await model.openLibrary() } } label: {
                     Label("写真を選ぶ", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity, minHeight: 48)
                 }
             }.font(.system(size: 14)).buttonStyle(.bordered)
@@ -141,10 +252,7 @@ struct ContentView: View {
     @ViewBuilder private var bottomBar: some View {
         if model.phase == .composing {
             VStack(spacing: 8) {
-                if writing != nil {
-                    HStack { Spacer(); Button("入力を終える") { writing = nil }.frame(minHeight: 44) }
-                } else {
-                    Button { writing = nil; showHearth = true } label: {
+                    Button { showHearth = true } label: {
                         Image(systemName: "flame")
                             .frame(maxWidth: .infinity).padding(.vertical, 17)
                             .background(amber.opacity(model.hasContent ? 1 : 0.3)).clipShape(Capsule())
@@ -152,7 +260,6 @@ struct ContentView: View {
 
                     Text(model.offerings.isEmpty ? "" : "写真は元のライブラリから削除されます。")
                         .font(.caption2).foregroundStyle(.secondary)
-                }
             }.frame(maxWidth: 520).padding(.horizontal, 24).padding(.vertical, 10)
                 .frame(maxWidth: .infinity).background(background)
         } else if model.phase == .resting {
